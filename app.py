@@ -14,7 +14,7 @@ from parsing import extract_text, mask_account_numbers, parse_statement_text, va
 from categorization import DEFAULT_CATEGORIES, categorize_transactions, detect_duplicates, normalize_merchant
 import assistant
 import llm
-from registered import (ACCOUNT_TYPES as INVESTING_TYPES, FHSA_LIFETIME_LIMIT, RRSP_OVER_CONTRIBUTION_BUFFER,
+from registered import (ACCOUNT_TYPES as INVESTING_TYPES, RESP_GRANT_LIFETIME_MAX, RRSP_OVER_CONTRIBUTION_BUFFER,
                         compute_room, over_contribution)
 
 app = Flask(__name__)
@@ -1018,10 +1018,15 @@ def budget_status(pct):
         return 'warning'
     return 'ok'
 
-def budget_report(uid, month):
-    cats_by_id = categories_by_id()
+def budget_report(uid, month, transactions=None, cats_by_id=None):
+    """`transactions` (confirmed) and `cats_by_id` can be passed in by a caller
+    that already loaded them, so they aren't read again."""
+    if cats_by_id is None:
+        cats_by_id = categories_by_id()
+    if transactions is None:
+        transactions = confirmed_transactions(uid, 'all')
     spent = {}
-    for t in confirmed_transactions(uid, 'all'):
+    for t in transactions:
         if t.get('type') == 'debit' and (t.get('date') or '')[:7] == month:
             spent[t.get('category_id')] = spent.get(t.get('category_id'), 0.0) + float(t.get('amount') or 0)
 
@@ -1121,13 +1126,32 @@ def valid_registered_fields(data, existing=None):
         fields['start_year'] = int(merged.get('start_year') or current_year())
         fields['prior_contributions'] = round(to_amount(merged.get('prior_contributions') or 0), 2) if uses_prior else 0.0
         fields['annual_room'] = round(to_amount(merged.get('annual_room') or 0), 2) if acc_type == 'rrsp' else 0.0
+        fields['unused_grant'] = round(to_amount(merged.get('unused_grant') or 0), 2) if acc_type == 'resp' else 0.0
     except (TypeError, ValueError):
         return None, 'Room, year and contribution amounts must be numbers.'
-    if min(fields['starting_room'], fields['prior_contributions'], fields['annual_room']) < 0:
+    if min(fields['starting_room'], fields['prior_contributions'], fields['annual_room'], fields['unused_grant']) < 0:
         return None, "Room and contribution amounts can't be negative."
+    if fields['unused_grant'] > RESP_GRANT_LIFETIME_MAX:
+        return None, f'Unused grant room can\'t be more than the ${RESP_GRANT_LIFETIME_MAX:,} lifetime CESG.'
+
+    # Market value is optional and entered by hand; blank means "not tracked".
+    # Its date only moves when the value itself changes.
+    raw_value = merged.get('market_value')
+    if raw_value is None or (isinstance(raw_value, str) and not raw_value.strip()):
+        fields['market_value'], fields['market_value_date'] = None, None
+    else:
+        try:
+            value = round(to_amount(raw_value), 2)
+        except (TypeError, ValueError):
+            return None, 'Market value must be a number.'
+        if value < 0:
+            return None, "Market value can't be negative."
+        unchanged = existing and existing.get('market_value') == value and existing.get('market_value_date')
+        fields['market_value'] = value
+        fields['market_value_date'] = existing['market_value_date'] if unchanged else today_iso()
     if not meta['first_year'] <= fields['start_year'] <= current_year():
         return None, f"Start year must be between {meta['first_year']} and {current_year()}."
-    cap = FHSA_LIFETIME_LIMIT if acc_type == 'fhsa' else meta.get('lifetime_limit')
+    cap = meta.get('lifetime_limit')
     if cap and fields['prior_contributions'] > cap:
         return None, f"{meta['label']} contributions are capped at ${cap:,} for life."
     return fields, None
@@ -1135,17 +1159,27 @@ def valid_registered_fields(data, existing=None):
 def registered_transactions(uid, account_id):
     return [t for t in stream_docs(sub(uid, 'registered_transactions')) if t.get('account_id') == account_id]
 
+def today_iso():
+    return datetime.now(timezone.utc).date().isoformat()
+
 def with_room(account, txs):
     years = compute_room(account, txs, current_year())
     meta = INVESTING_TYPES[account['type']]
+    # Money put in (net of withdrawals) since tracking began, plus anything
+    # contributed before then, so a market value can be compared against it.
+    net_invested = float(account.get('prior_contributions') or 0) + sum(
+        (1 if t.get('type') == 'contribution' else -1) * float(t.get('amount') or 0) for t in txs)
+    value = account.get('market_value')
     return {**account, 'label': meta['label'], 'type_name': meta['name'], 'kind': meta['kind'],
-            'lifetime_limit': FHSA_LIFETIME_LIMIT if account['type'] == 'fhsa' else meta.get('lifetime_limit'),
+            'lifetime_limit': meta.get('lifetime_limit'),
+            'net_invested': round(net_invested, 2),
+            'gain': round(value - net_invested, 2) if value is not None else None,
             'current': years[-1], 'years': years}
 
 def over_contribution_message(account, txs, over_by):
     meta = INVESTING_TYPES[account['type']]
     label = meta['label']
-    cap = FHSA_LIFETIME_LIMIT if account['type'] == 'fhsa' else meta.get('lifetime_limit')
+    cap = meta.get('lifetime_limit')
     if cap:
         # Lifetime total only grows, so the latest year shows how far past the cap it goes.
         latest = compute_room(account, txs, current_year())[-1]
@@ -1171,8 +1205,7 @@ def api_list_registered():
         acc.pop('years')
         accounts.append(acc)
     accounts.sort(key=lambda a: a.get('created_at', ''))
-    types = [{'type': t, **{k: m[k] for k in ('label', 'name', 'kind', 'first_year')},
-              'lifetime_limit': FHSA_LIFETIME_LIMIT if t == 'fhsa' else m.get('lifetime_limit')}
+    types = [{'type': t, **{k: m[k] for k in ('label', 'name', 'kind', 'first_year')}, 'lifetime_limit': m.get('lifetime_limit')}
              for t, m in INVESTING_TYPES.items()]
     return jsonify({'accounts': accounts, 'year': current_year(), 'types': types})
 
@@ -1349,16 +1382,20 @@ def api_assistant():
     all_txs = stream_docs(sub(uid, 'registered_transactions'))
     investing = [with_room(a, [t for t in all_txs if t.get('account_id') == a['_id']])
                  for a in stream_docs(sub(uid, 'registered_accounts'))]
+    # Read once and share: the budget report and the snapshot both need them.
+    transactions = confirmed_transactions(uid, 'all')
+    cats_by_id = categories_by_id()
+    transfers_id = next((cid for cid, c in cats_by_id.items() if c.get('name') == 'Transfers'), None)
     now = datetime.now(timezone.utc)
     snapshot = assistant.build_snapshot(
         today=now.date(),
         user_name=session.get('user_name', ''),
         accounts=stream_docs(sub(uid, 'accounts')),
         investing_accounts=investing,
-        budget_report=budget_report(uid, now.strftime('%Y-%m')),
-        transactions=confirmed_transactions(uid, 'all'),
-        categories_by_id=categories_by_id(),
-        transfers_id=categories_by_name().get('Transfers', {}).get('_id'),
+        budget_report=budget_report(uid, now.strftime('%Y-%m'), transactions, cats_by_id),
+        transactions=transactions,
+        categories_by_id=cats_by_id,
+        transfers_id=transfers_id,
     )
     try:
         result = assistant.ask(history, snapshot, INVESTING_TYPES)

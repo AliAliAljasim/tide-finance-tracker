@@ -3,6 +3,7 @@
 The model itself is replaced with a fake (conftest turns Ollama off), so
 these check what we send it and what we do with its answer.
 """
+import json
 import os
 import sys
 import tempfile
@@ -24,6 +25,7 @@ app = appmod.app
 app.config['TESTING'] = True
 
 THIS_MONTH = datetime.now(timezone.utc).strftime('%Y-%m')
+THIS_YEAR = datetime.now(timezone.utc).year
 NO_ACTION = {'kind': 'none', 'name': '', 'account_type': '', 'institution': '', 'amount': 0}
 
 
@@ -43,14 +45,21 @@ def _cat_id(client, name):
     return next(c['_id'] for c in client.get('/api/categories').get_json()['categories'] if c['name'] == name)
 
 
-def _fake_model(monkeypatch, action=None, reply='Here you go.'):
-    """Replaces the model; returns the list of message lists it was sent."""
-    calls = []
+class _Calls(list):
+    pass
 
-    def fake_chat(messages, schema, temperature=0, num_ctx=None):
+
+def _fake_model(monkeypatch, action=None, reply='Here you go.'):
+    """Replaces the model; returns the list of message lists it was sent
+    (its `.models` holds the model override each call asked for)."""
+    calls, models = _Calls(), []
+
+    def fake_chat(messages, schema, temperature=0, num_ctx=None, model=None):
         calls.append(messages)
+        models.append(model)
         return {'reply': reply, 'action': action or NO_ACTION}
     monkeypatch.setattr(llm, 'chat', fake_chat)
+    calls.models = models
     return calls
 
 
@@ -184,3 +193,26 @@ def test_assistant_button_on_signed_in_pages_only():
     client = _client_with_user('assist.pages@example.com')
     assert 'id="assistFab"' in client.get('/dashboard').get_data(as_text=True)
     assert 'id="assistFab"' not in app.test_client().get('/login').get_data(as_text=True)
+
+
+def test_assistant_uses_its_own_model_when_set(monkeypatch):
+    calls = _fake_model(monkeypatch)
+    client = _client_with_user('assist.model@example.com')
+    monkeypatch.delenv('OLLAMA_ASSISTANT_MODEL', raising=False)
+    _ask(client, 'Hi')
+    monkeypatch.setenv('OLLAMA_ASSISTANT_MODEL', 'qwen2.5:3b')
+    _ask(client, 'Hi again')
+    assert calls.models == [None, 'qwen2.5:3b']  # None falls back to OLLAMA_MODEL
+
+
+def test_snapshot_includes_market_value_and_resp_grant(monkeypatch):
+    calls = _fake_model(monkeypatch)
+    client = _client_with_user('assist.value@example.com')
+    r = client.post('/api/registered', json={'name': 'Kid RESP', 'type': 'resp', 'start_year': THIS_YEAR,
+                                             'prior_contributions': 1000, 'unused_grant': 500, 'market_value': 1500})
+    assert r.status_code == 200, r.get_json()
+    _ask(client, 'How is my RESP doing?')
+    snap = json.loads(calls[0][0]['content'].split('Data snapshot:\n', 1)[1])
+    resp = snap['investing_accounts'][0]
+    assert resp['market_value'] == 1500 and resp['gain_vs_net_invested'] == 500
+    assert resp['resp_max_grant_this_year'] == 1000

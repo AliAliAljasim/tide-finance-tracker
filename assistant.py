@@ -10,6 +10,7 @@ it in the UI, which then calls the normal accounts API.
 Pure functions apart from `ask`, which calls the local model via llm.py.
 """
 import json
+import os
 
 import llm
 
@@ -58,8 +59,8 @@ You can propose adding ONE account when the user asks you to. Set action.kind:
 - "add_investing_account" for an investment or registered account. account_type is one of:
 {type_lines}
   amount means: for "annual" types (tfsa, fhsa, rrsp) the contribution room available this year; for "lifetime" types
-  (resp, rdsp) contributions already made; for "none" types it's ignored, use 0. This app tracks room and contributions,
-  not market value, so if they give a balance for a registered account, explain that and use 0 unless they gave room.
+  (resp, rdsp) contributions already made; for "none" types it's ignored, use 0. A balance or market value isn't room:
+  if that's all they give for a registered account, use 0 and tell them they can enter the market value on the Investing page.
 - "name" is a short account name like "Questrade TFSA". "institution" is the bank or broker, or "" if unknown.
 The user will see a confirmation card, so in "reply" say what you're about to add and ask them to confirm below.
 When not adding an account, set action.kind to "none", name/account_type/institution to "" and amount to 0.
@@ -139,7 +140,14 @@ def _investing_summary(a):
         out['lifetime_room_left'] = cur['lifetime_remaining']
     if 'grant_earned' in cur:
         out['resp_grant_earned_this_year'] = cur['grant_earned']
+        out['resp_max_grant_this_year'] = cur['grant_max']
         out['resp_contribution_left_for_full_grant'] = cur['grant_room_left']
+        out['resp_unused_grant_carried_to_next_year'] = cur['grant_carry_forward']
+    if a.get('market_value') is not None:
+        out['market_value'] = a['market_value']
+        out['market_value_as_of'] = a.get('market_value_date')
+        out['net_invested'] = a.get('net_invested')
+        out['gain_vs_net_invested'] = a.get('gain')
     if a['kind'] == 'none':
         out['net_deposited_all_time'] = cur['total_net']
     return out
@@ -171,7 +179,10 @@ def clean_history(messages):
 def ask(history, snapshot, investing_types):
     """Returns {'reply': str, 'action': dict} from the model."""
     messages = [{'role': 'system', 'content': system_prompt(snapshot, investing_types)}] + history
-    result = llm.chat(messages, RESPONSE_SCHEMA, temperature=0.2, num_ctx=CONTEXT_TOKENS)
+    # Its own model setting, so a smaller, faster one can answer questions
+    # while statement parsing keeps the default (see llm.py).
+    result = llm.chat(messages, RESPONSE_SCHEMA, temperature=0.2, num_ctx=CONTEXT_TOKENS,
+                      model=os.environ.get('OLLAMA_ASSISTANT_MODEL') or None)
     reply = str(result.get('reply') or '').strip()
     if not reply:
         raise llm.LLMError('The model returned an empty reply.')

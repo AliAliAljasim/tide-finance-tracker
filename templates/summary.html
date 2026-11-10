@@ -36,8 +36,8 @@
         <div class="card-head">
             <h2 class="card-title">Income vs. spending</h2>
             <div class="page-actions">
-                <label class="field"><span>From</span><input type="month" id="monthlyFrom" class="input"></label>
-                <label class="field"><span>To</span><input type="month" id="monthlyTo" class="input"></label>
+                <label class="field"><span>From</span><input type="month" id="monthlyFrom" class="input" data-month-picker data-max="current"></label>
+                <label class="field"><span>To</span><input type="month" id="monthlyTo" class="input" data-month-picker data-max="current"></label>
                 <button type="button" class="btn btn-ghost" id="monthlyTableToggle">Table view</button>
             </div>
         </div>
@@ -59,7 +59,7 @@
                 <p class="card-sub">Select a category to see its transactions.</p>
             </div>
             <div class="page-actions">
-                <label class="field"><span>Month</span><input type="month" id="categoryMonth" class="input"></label>
+                <label class="field"><span>Month</span><input type="month" id="categoryMonth" class="input" data-month-picker data-max="current"></label>
             </div>
         </div>
         <div id="categoryChart" class="cat-meters"></div>
@@ -79,5 +79,6 @@
 </div>
 {% endblock %}
 {% block scripts %}
+<script src="{{ url_for('static', filename='js/month_picker.js') }}"></script>
 <script src="{{ url_for('static', filename='js/summary.js') }}"></script>
 {% endblock %}

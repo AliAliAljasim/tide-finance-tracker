@@ -17,12 +17,6 @@
         try { sessionStorage.setItem(DISMISS_KEY, JSON.stringify(list)); } catch (e) { /* storage blocked: dismiss lasts this page only */ }
     }
     function alertKey(month, a) { return `${month}:${a.category_id}:${a.level}`; }
-    function escapeHtml(str) {
-        const div = document.createElement('div');
-        div.textContent = str == null ? '' : String(str);
-        return div.innerHTML;
-    }
-
     function render(month, alerts) {
         badge.textContent = alerts.length;
         badge.className = 'nav-badge' + (alerts.length ? '' : ' hidden') + (alerts.some(a => a.level === 'over') ? '' : ' warning');

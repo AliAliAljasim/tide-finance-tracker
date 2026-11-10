@@ -459,7 +459,7 @@ button.cat-meter:hover { background: var(--surface-hover); }
 .mp-today { border: 0; background: none; cursor: pointer; }
 
 /* ── Investing ──────────────────────────────────────────────────────── */
-.invest-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; margin-bottom: 40px; }
+.invest-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 24px; margin-bottom: 40px; }
 .invest-summary .money { display: block; margin-top: 12px; }
 .invest-group { margin-bottom: 40px; }
 .invest-group .grid-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); }

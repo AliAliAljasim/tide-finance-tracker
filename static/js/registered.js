@@ -3,12 +3,6 @@
 
 let types = [];
 
-function escapeHtml(str) {
-    const div = document.createElement('div');
-    div.textContent = str == null ? '' : String(str);
-    return div.innerHTML;
-}
-
 function money(n) {
     const v = Number(n || 0);
     return (v < 0 ? '−$' : '$') + Math.abs(v).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -47,9 +41,12 @@ function cardDetail(a) {
             html += `
                 <div class="invest-sub-meter">
                     <div class="mini-row-head"><strong>${cur.year} grant</strong><span>${money(cur.grant_earned)} CESG</span></div>
-                    ${bar(cur.grant_eligible / 2500 * 100, 'ok')}
-                    ${barCaption(`${money(cur.grant_eligible)} of $2,500`, cur.grant_room_left > 0 ? `${money(cur.grant_room_left)} more for the full 20%` : 'Full grant earned')}
+                    ${bar(cur.grant_max_eligible ? cur.grant_eligible / cur.grant_max_eligible * 100 : 100, 'ok')}
+                    ${barCaption(`${money(cur.grant_eligible)} of ${money(cur.grant_max_eligible)}`, cur.grant_room_left > 0 ? `${money(cur.grant_room_left)} more for the full grant` : 'Full grant earned')}
                 </div>`;
+            if (cur.grant_carried_in > 0) {
+                html += `<p class="invest-note">Includes ${money(cur.grant_carried_in)} of unused grant from earlier years. Up to $1,000 of CESG can be paid in one year.</p>`;
+            }
         }
         return html;
     }
@@ -65,6 +62,20 @@ function cardDetail(a) {
         html += `<p class="invest-note">${a.annual_room > 0 ? `${money(a.annual_room)} of new room on January 1, ${cur.year + 1}. ` : ''}CRA allows a $2,000 cushion before the penalty tax.</p>`;
     }
     return html;
+}
+
+// Market value line, shown only when the user tracks it.
+function valueDetail(a) {
+    if (a.market_value == null) return '';
+    const gain = a.gain || 0;
+    return `<div class="invest-sub-meter mini-row-head"><strong>Market value ${money(a.market_value)}</strong>
+        <span class="${gain < 0 ? 'neg' : 'pos'}">${gain < 0 ? '−' : '+'}${money(Math.abs(gain))} vs. ${money(a.net_invested)} put in</span></div>
+        <div class="invest-caption" style="margin-top:4px;">Updated ${escapeHtml(formatDate(a.market_value_date))}</div>`;
+}
+
+function formatDate(iso) {
+    const [y, m, d] = (iso || '').split('-').map(Number);
+    return y ? new Date(y, m - 1, d).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
 }
 
 function accountCard(a) {
@@ -85,6 +96,7 @@ function accountCard(a) {
         <div class="label">${escapeHtml(h.label)}</div>
         <div class="money money-xl ${h.over ? 'neg' : ''}" style="display:block;margin:8px 0 16px;">${moneyHtml(h.value)}</div>
         ${cardDetail(a)}
+        ${valueDetail(a)}
         <div class="invest-actions">
             <a href="/investing/${a._id}?log=contribution" class="btn btn-outline btn-sm"><i class="icon-plus"></i>${inLabel}</a>
             <a href="/investing/${a._id}?log=withdrawal" class="btn btn-outline btn-sm"><i class="icon-minus"></i>Log withdrawal</a>
@@ -102,6 +114,11 @@ function renderSummary(accounts, year) {
     document.getElementById('sumRoomSub').textContent = roomAccounts.length
         ? `Across ${roomAccounts.map(a => a.label).filter((l, i, all) => all.indexOf(l) === i).join(', ')}`
         : 'Add a TFSA, FHSA or RRSP to track room';
+    const valued = accounts.filter(a => a.market_value != null);
+    document.getElementById('sumValue').innerHTML = valued.length ? moneyHtml(valued.reduce((s, a) => s + a.market_value, 0)) : '&mdash;';
+    document.getElementById('sumValueSub').textContent = !valued.length
+        ? 'Add a market value to any account to track it'
+        : valued.length < accounts.length ? `${valued.length} of ${accounts.length} accounts` : 'Across all accounts';
     document.getElementById('sumCount').textContent = accounts.length;
     const labels = accounts.map(a => a.label).filter((l, i, all) => all.indexOf(l) === i);
     document.getElementById('sumCountSub').textContent = labels.join(', ');
@@ -168,6 +185,7 @@ function syncTypeFields() {
         : 'The year you want to start logging from. Entries can’t be dated earlier.';
     document.getElementById('annualRoomField').classList.toggle('hidden', type !== 'rrsp');
     document.getElementById('priorContributionsField').classList.toggle('hidden', !usesPrior);
+    document.getElementById('unusedGrantField').classList.toggle('hidden', type !== 'resp');
     document.getElementById('priorContributionsLabel').textContent = `${meta.label} contributions made before that year`;
     document.getElementById('priorContributionsHint').textContent = ui.priorHint || '';
     document.getElementById('registeredName').placeholder = ui.placeholder || '';
@@ -206,6 +224,8 @@ function openEditModal(a) {
     document.getElementById('registeredStartYear').value = a.start_year;
     document.getElementById('registeredPriorContributions').value = a.prior_contributions || 0;
     document.getElementById('registeredAnnualRoom').value = a.annual_room || 0;
+    document.getElementById('registeredUnusedGrant').value = a.unused_grant || 0;
+    document.getElementById('registeredMarketValue').value = a.market_value == null ? '' : a.market_value;
     document.getElementById('registeredFormError').classList.add('hidden');
     syncTypeFields();
     modal.classList.add('show');
@@ -232,6 +252,8 @@ form.addEventListener('submit', async function (e) {
         start_year: document.getElementById('registeredStartYear').value,
         prior_contributions: document.getElementById('registeredPriorContributions').value || 0,
         annual_room: document.getElementById('registeredAnnualRoom').value || 0,
+        unused_grant: document.getElementById('registeredUnusedGrant').value || 0,
+        market_value: document.getElementById('registeredMarketValue').value.trim() || null,
     };
     const res = await fetch(id ? `/api/registered/${id}` : '/api/registered', {
         method: id ? 'PUT' : 'POST',

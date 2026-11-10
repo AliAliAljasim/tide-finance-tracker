@@ -53,6 +53,11 @@ ollama:
 
 OLLAMA_MODEL ?= qwen2.5:7b
 OLLAMA_URL   := http://127.0.0.1:11434
+# The assistant can use a smaller, faster model than parsing (see llm.py),
+# e.g. in .demo.mk: OLLAMA_ASSISTANT_MODEL := qwen2.5:3b
+OLLAMA_ASSISTANT_MODEL ?= $(OLLAMA_MODEL)
+export OLLAMA_MODEL OLLAMA_ASSISTANT_MODEL
+DEMO_MODELS := $(sort $(OLLAMA_MODEL) $(OLLAMA_ASSISTANT_MODEL))
 
 .PHONY: demo unload check-demo-email
 
@@ -68,11 +73,14 @@ check-demo-email:
 demo: check-demo-email ollama
 	@$(MAKE) --no-print-directory down
 	@OLLAMA_HOST= $(PYTHON) scripts/seed_demo_data.py --email $(DEMO_EMAIL)
-	@echo "Loading $(OLLAMA_MODEL) (the first load can take a minute or two)..."
-	@curl -sf $(OLLAMA_URL)/api/generate -d '{"model":"$(OLLAMA_MODEL)","keep_alive":"3h"}' >/dev/null \
-		&& echo "Model loaded and kept in memory for 3 hours" \
-		|| echo "Could not load the model - is Ollama installed? (the app still works without the assistant)"
-	@$(MAKE) --no-print-directory start
+	@for m in $(DEMO_MODELS); do \
+		echo "Loading $$m (the first load can take a minute or two)..."; \
+		curl -sf $(OLLAMA_URL)/api/generate -d "{\"model\":\"$$m\",\"keep_alive\":\"3h\"}" >/dev/null \
+			&& echo "$$m loaded and kept in memory for 3 hours" \
+			|| echo "Could not load $$m - is Ollama installed and the model pulled? (the app still works without the assistant)"; \
+	done
+	@# The app sends a keep-alive with every call; match the 3 hours above.
+	@OLLAMA_KEEP_ALIVE=3h $(MAKE) --no-print-directory start
 	@echo "Demo ready"
 
 # Back to normal: sample data removed, model unloaded from memory, app running.
@@ -80,8 +88,10 @@ unload: check-demo-email
 	@$(MAKE) --no-print-directory down
 	@OLLAMA_HOST= $(PYTHON) scripts/seed_demo_data.py --email $(DEMO_EMAIL) --remove
 	@if curl -sf $(OLLAMA_URL)/api/version >/dev/null; then \
-		curl -sf $(OLLAMA_URL)/api/generate -d '{"model":"$(OLLAMA_MODEL)","keep_alive":0}' >/dev/null \
-			&& echo "Model unloaded from memory"; \
+		for m in $(DEMO_MODELS); do \
+			curl -sf $(OLLAMA_URL)/api/generate -d "{\"model\":\"$$m\",\"keep_alive\":0}" >/dev/null \
+				&& echo "$$m unloaded from memory"; \
+		done; \
 	fi
 	@$(MAKE) --no-print-directory start
 	@echo "Back to normal"

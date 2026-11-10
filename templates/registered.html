@@ -29,6 +29,11 @@
             <div class="stat-sub" id="sumRoomSub"></div>
         </div>
         <div>
+            <div class="label">Market value</div>
+            <div class="money money-lg" id="sumValue">&mdash;</div>
+            <div class="stat-sub" id="sumValueSub"></div>
+        </div>
+        <div>
             <div class="label">Accounts</div>
             <div class="money money-lg not-amount" id="sumCount">&mdash;</div>
             <div class="stat-sub" id="sumCountSub"></div>
@@ -84,6 +89,16 @@
                 <span id="priorContributionsLabel">Contributions made before that year</span>
                 <span class="control"><span class="affix">$</span><input type="number" id="registeredPriorContributions" class="input mono" step="0.01" min="0" value="0"><span class="affix">CAD</span></span>
                 <span class="field-hint" id="priorContributionsHint"></span>
+            </label>
+            <label class="field" id="unusedGrantField">
+                <span>Unused grant room from before that year</span>
+                <span class="control"><span class="affix">$</span><input type="number" id="registeredUnusedGrant" class="input mono" step="0.01" min="0" max="7200" value="0"><span class="affix">CAD</span></span>
+                <span class="field-hint">CESG the beneficiary could still catch up on: $500 for each year since birth (from 1998) that didn&rsquo;t get the full grant. Your RESP provider can tell you. Leave it at 0 if you&rsquo;re not sure.</span>
+            </label>
+            <label class="field">
+                <span>Market value (optional)</span>
+                <span class="control"><span class="affix">$</span><input type="number" id="registeredMarketValue" class="input mono" step="0.01" min="0" placeholder="Not tracked"><span class="affix">CAD</span></span>
+                <span class="field-hint">What the account is worth today, from your latest statement or app. Update it whenever you check.</span>
             </label>
             <div id="registeredFormError" class="form-error hidden"></div>
         </form>

@@ -62,12 +62,6 @@ dropzone.addEventListener('drop', e => {
     }
 });
 
-function escapeHtml(str) {
-    const div = document.createElement('div');
-    div.textContent = str == null ? '' : String(str);
-    return div.innerHTML;
-}
-
 document.getElementById('uploadForm').addEventListener('submit', async function (e) {
     e.preventDefault();
     const errEl = document.getElementById('uploadError');

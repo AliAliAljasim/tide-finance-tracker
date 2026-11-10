@@ -19,8 +19,10 @@ Every Canadian account type falls into one of three kinds:
     Unused room carries forward without limit, withdrawals never restore it,
     and CRA only charges the penalty tax beyond a $2,000 cushion.
 - "lifetime" cap (RESP, RDSP): no yearly room, just a cap on everything ever
-  contributed. RESP rows also show progress toward the $2,500 a year that
-  earns the full 20% Canada Education Savings Grant.
+  contributed. RESP rows also track the Canada Education Savings Grant: 20%
+  on up to $2,500 a year, with unused grant room carried forward (at most
+  $1,000 of grant in one year, $7,200 per lifetime). The user can enter
+  `unused_grant` = grant room left over from before tracking started.
 - "none" (LIRA, RRIF, non-registered): no contribution limits; the log is a
   record of money in and out.
 
@@ -30,11 +32,14 @@ that. Lifetime-capped accounts (and FHSA) also take `prior_contributions`
 (made before tracking started) so the cap is applied correctly.
 """
 
+FHSA_LIFETIME_LIMIT = 40000
+
 # type -> label, full name, kind, first year it existed (earliest start_year)
 # and, for capped types, the limit. Order is the order shown in the UI.
 ACCOUNT_TYPES = {
     'tfsa': {'label': 'TFSA', 'name': 'Tax-Free Savings Account', 'kind': 'annual', 'first_year': 2009},
-    'fhsa': {'label': 'FHSA', 'name': 'First Home Savings Account', 'kind': 'annual', 'first_year': 2023},
+    'fhsa': {'label': 'FHSA', 'name': 'First Home Savings Account', 'kind': 'annual', 'first_year': 2023,
+             'lifetime_limit': FHSA_LIFETIME_LIMIT},
     'rrsp': {'label': 'RRSP', 'name': 'Registered Retirement Savings Plan', 'kind': 'annual', 'first_year': 1957},
     'resp': {'label': 'RESP', 'name': 'Registered Education Savings Plan', 'kind': 'lifetime', 'first_year': 1974,
              'lifetime_limit': 50000},
@@ -59,14 +64,19 @@ TFSA_ANNUAL_LIMITS = {
 
 FHSA_ANNUAL_LIMIT = 8000
 FHSA_CARRYFORWARD_MAX = 8000
-FHSA_LIFETIME_LIMIT = 40000
 
 # RRSP over-contributions only attract the 1%/month tax beyond this cushion.
 RRSP_OVER_CONTRIBUTION_BUFFER = 2000
 
-# RESP: the 20% CESG is paid on up to $2,500 of contributions a year.
+# RESP: the 20% CESG is paid on up to $2,500 of contributions a year ($500 of
+# grant). Unused grant room carries forward with no limit, but one year can
+# pay at most $1,000 (the year's $500 plus $500 caught up, i.e. $5,000 of
+# contributions), and $7,200 over the beneficiary's lifetime.
 RESP_GRANT_ELIGIBLE = 2500
 RESP_GRANT_RATE = 0.20
+RESP_GRANT_PER_YEAR = 500
+RESP_GRANT_YEARLY_MAX = 1000
+RESP_GRANT_LIFETIME_MAX = 7200
 
 
 def tfsa_annual_limit(year):
@@ -102,8 +112,12 @@ def compute_room(account, transactions, through_year):
       back as room the following Jan 1).
     - lifetime: room = what's left under the cap on Jan 1, remaining and
       available after the year's contributions, lifetime_contributed and
-      lifetime_remaining. RESP rows add grant_eligible / grant_earned /
-      grant_room_left for the year.
+      lifetime_remaining. RESP rows add the year's grant: grant_carried_in
+      (unused grant from earlier years), grant_max (most CESG payable this
+      year), grant_max_eligible (contributions that earn it), grant_eligible,
+      grant_earned, grant_room_left (more contributions that would still earn
+      grant this year), grant_carry_forward (unused grant into next year) and
+      grant_lifetime_earned (since tracking started).
     - none: net (contributed - withdrawn) and running total_net.
     """
     acc_type = account.get('type')
@@ -166,6 +180,8 @@ def compute_room(account, transactions, through_year):
 def _lifetime_rows(account, contributions, withdrawals, years):
     limit = ACCOUNT_TYPES[account['type']]['lifetime_limit']
     lifetime = float(account.get('prior_contributions') or 0)
+    grant_carry = float(account.get('unused_grant') or 0)
+    grant_total = 0.0
     rows = []
     for year in years:
         contributed, withdrawn = contributions.get(year, 0.0), withdrawals.get(year, 0.0)
@@ -182,10 +198,22 @@ def _lifetime_rows(account, contributions, withdrawals, years):
             'lifetime_remaining': round(limit - lifetime, 2),
         }
         if account['type'] == 'resp':
-            eligible = min(contributed, RESP_GRANT_ELIGIBLE)
-            row['grant_eligible'] = round(eligible, 2)
-            row['grant_earned'] = round(eligible * RESP_GRANT_RATE, 2)
-            row['grant_room_left'] = round(RESP_GRANT_ELIGIBLE - eligible, 2)
+            entitled = RESP_GRANT_PER_YEAR + grant_carry
+            grant_max = max(min(entitled, RESP_GRANT_YEARLY_MAX, RESP_GRANT_LIFETIME_MAX - grant_total), 0.0)
+            earned = min(contributed * RESP_GRANT_RATE, grant_max)
+            grant_total += earned
+            # Room only carries forward while there's lifetime grant left to pay.
+            grant_carry = min(entitled - earned, RESP_GRANT_LIFETIME_MAX - grant_total)
+            row.update({
+                'grant_carried_in': round(entitled - RESP_GRANT_PER_YEAR, 2),
+                'grant_max': round(grant_max, 2),
+                'grant_max_eligible': round(grant_max / RESP_GRANT_RATE, 2),
+                'grant_eligible': round(earned / RESP_GRANT_RATE, 2),
+                'grant_earned': round(earned, 2),
+                'grant_room_left': round((grant_max - earned) / RESP_GRANT_RATE, 2),
+                'grant_carry_forward': round(grant_carry, 2),
+                'grant_lifetime_earned': round(grant_total, 2),
+            })
         rows.append(row)
     return rows
 

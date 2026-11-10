@@ -1,11 +1,5 @@
 const accountId = document.querySelector('.page').dataset.accountId;
 
-function escapeHtml(str) {
-    const div = document.createElement('div');
-    div.textContent = str == null ? '' : String(str);
-    return div.innerHTML;
-}
-
 function money(n) {
     const v = Number(n || 0);
     return (v < 0 ? '−$' : '$') + Math.abs(v).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -42,6 +36,7 @@ async function load() {
     document.getElementById('txTypeIn').textContent = account.kind === 'none' ? 'Deposit' : 'Contribution';
 
     renderStats(account, cur);
+    renderValue(account);
     renderTransactions(data.transactions || []);
     renderYears(account);
     updateRoomHint();
@@ -80,9 +75,11 @@ function renderStats(a, cur) {
             `<div class="bar" id="capBar" style="margin-top:12px;"><span class="${over ? 'over' : 'quiet'}" style="width:${Math.min(cur.lifetime_contributed / limit * 100, 100)}%;"></span></div>`);
         setStat(1, `Contributed in ${cur.year}`, moneyHtml(cur.contributed), `Withdrawn: ${money(cur.withdrawn)} (doesn’t restore lifetime room)`);
         if (a.type === 'resp') {
-            setStat(2, `Grant earned in ${cur.year}`, moneyHtml(cur.grant_earned), cur.grant_room_left > 0
-                ? `Contribute ${money(cur.grant_room_left)} more this year for the full $500 CESG`
-                : 'Full $500 CESG for this year');
+            setStat(2, `Grant earned in ${cur.year}`, moneyHtml(cur.grant_earned), (cur.grant_room_left > 0
+                ? `Contribute ${money(cur.grant_room_left)} more this year for the full ${money(cur.grant_max)} CESG`
+                : `Full ${money(cur.grant_max)} CESG for this year`)
+                + (cur.grant_carried_in > 0 ? ` (includes ${money(cur.grant_carried_in)} caught up from earlier years)` : '')
+                + `. ${money(cur.grant_carry_forward)} of grant room carries into ${cur.year + 1}.`);
         } else {
             setStat(2, `Withdrawn in ${cur.year}`, moneyHtml(cur.withdrawn), 'Withdrawals within 10 years of a grant or bond may mean repaying it');
         }
@@ -110,6 +107,40 @@ function renderStats(a, cur) {
     }
 }
 
+function renderValue(a) {
+    const amount = document.getElementById('valueAmount');
+    const sub = document.getElementById('valueSub');
+    document.getElementById('valueInput').value = a.market_value == null ? '' : a.market_value;
+    if (a.market_value == null) {
+        amount.innerHTML = '&mdash;';
+        sub.textContent = 'Not tracked yet. Enter what the account is worth to see how it’s doing.';
+        return;
+    }
+    amount.innerHTML = moneyHtml(a.market_value);
+    const [y, m, d] = a.market_value_date.split('-').map(Number);
+    const when = new Date(y, m - 1, d).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' });
+    sub.textContent = `${a.gain < 0 ? 'Down' : 'Up'} ${money(Math.abs(a.gain))} on ${money(a.net_invested)} put in (contributions less withdrawals). Updated ${when}.`;
+}
+
+document.getElementById('valueForm').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    const errEl = document.getElementById('valueFormError');
+    errEl.classList.add('hidden');
+    const res = await fetch(`/api/registered/${accountId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ market_value: document.getElementById('valueInput').value.trim() || null }),
+    });
+    const data = await res.json();
+    if (data.error) {
+        errEl.textContent = data.error;
+        errEl.classList.remove('hidden');
+        return;
+    }
+    showToast('Market value updated.', false);
+    load();
+});
+
 function renderTransactions(txs) {
     const body = document.getElementById('txBody');
     const inLabel = account.kind === 'none' ? 'Deposit' : 'Contribution';
@@ -135,9 +166,9 @@ function renderYears(a) {
         head = ['Deposited', 'Withdrawn', 'Net', 'Running total'];
         row = y => num(y.contributed) + num(y.withdrawn) + num(y.net) + `<td class="num ${y.total_net < 0 ? 'neg' : ''}">${money(y.total_net)}</td>`;
     } else if (a.kind === 'lifetime') {
-        head = ['Room on Jan 1', 'Contributed', 'Withdrawn', 'Lifetime total'].concat(a.type === 'resp' ? ['CESG'] : []);
+        head = ['Room on Jan 1', 'Contributed', 'Withdrawn', 'Lifetime total'].concat(a.type === 'resp' ? ['CESG', 'Unused grant'] : []);
         row = y => num(y.room) + num(y.contributed) + num(y.withdrawn) + `<td class="num ${y.lifetime_remaining < 0 ? 'neg' : ''}">${money(y.lifetime_contributed)}</td>`
-            + (a.type === 'resp' ? num(y.grant_earned) : '');
+            + (a.type === 'resp' ? num(y.grant_earned) + num(y.grant_carry_forward) : '');
     } else {
         head = ['Room on Jan 1', 'Contributed', 'Withdrawn', 'Left'].concat(a.type === 'fhsa' ? ['Lifetime total'] : []);
         row = y => num(y.room) + num(y.contributed) + num(y.withdrawn) + `<td class="num ${y.available < 0 ? 'neg' : ''}">${money(y.available)}</td>`

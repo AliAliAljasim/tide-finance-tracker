@@ -2,7 +2,7 @@
 
 Adds bank accounts, three months of confirmed statements (Aug-Oct 2026 plus
 early November on the credit card), one statement waiting for review, and
-investing accounts with contributions. November spending is set up so the
+investing accounts with contributions and market values. November spending is set up so the
 budget alerts show: Groceries over its limit and Dining past 80%.
 
 Every document it creates is tagged `sample: True`, so it can be removed
@@ -205,33 +205,40 @@ def seed_investing(uid):
         if found:
             return found['_id']
         doc = {'type': acc_type, 'name': name, 'institution': institution, 'start_year': 2026,
-               'starting_room': 0.0, 'prior_contributions': 0.0, 'annual_room': 0.0,
+               'starting_room': 0.0, 'prior_contributions': 0.0, 'annual_room': 0.0, 'unused_grant': 0.0,
+               'market_value': None, 'market_value_date': None,
                'created_at': '2026-01-05T12:00:00+00:00', 'sample': True, **fields}
         _, ref = appmod.sub(uid, 'registered_accounts').add(doc)
         return ref.id
+
+    def valued(amount):
+        return {'market_value': amount, 'market_value_date': '2026-11-01'}
 
     def log(account_id, iso_date, amount, kind='contribution', note=''):
         appmod.sub(uid, 'registered_transactions').add({
             'account_id': account_id, 'date': iso_date, 'type': kind, 'amount': amount, 'note': note,
             'created_at': f'{iso_date}T12:00:00+00:00', 'sample': True})
 
-    tfsa = account('tfsa', 'Questrade TFSA', 'Questrade', starting_room=7000.0)
+    tfsa = account('tfsa', 'Questrade TFSA', 'Questrade', starting_room=7000.0, **valued(4183.27))
     log(tfsa, '2026-01-15', 2500.00, note='New year top-up')
     log(tfsa, '2026-06-03', 1500.00, note='Bonus')  # $3,000 room left: logging $3,500+ shows the warning
 
-    fhsa = account('fhsa', 'First Home FHSA', 'EQ Bank', starting_room=16000.0, prior_contributions=8000.0)
+    fhsa = account('fhsa', 'First Home FHSA', 'EQ Bank', starting_room=16000.0, prior_contributions=8000.0,
+                   **valued(14412.90))
     log(fhsa, '2026-03-02', 3000.00)
     log(fhsa, '2026-09-01', 3000.00)
 
+    # No market value on the RRSP, to show an account that doesn't track one.
     rrsp = account('rrsp', 'Workplace RRSP', 'Sun Life', starting_room=18400.0, annual_room=12600.0)
     for month in range(1, 11):
         log(rrsp, f'2026-{month:02d}-15', 650.00, note='Payroll deduction')
 
-    resp = account('resp', 'Sam’s RESP', 'TD', prior_contributions=12500.0)
+    resp = account('resp', 'Sam’s RESP', 'TD', prior_contributions=12500.0, unused_grant=500.0,
+                   **valued(15928.44))
     for month in range(1, 11):
         log(resp, f'2026-{month:02d}-05', 150.00)
 
-    brokerage = account('non_registered', 'Wealthsimple Brokerage', 'Wealthsimple')
+    brokerage = account('non_registered', 'Wealthsimple Brokerage', 'Wealthsimple', **valued(1694.05))
     log(brokerage, '2026-02-10', 2000.00)
     log(brokerage, '2026-07-21', 400.00, kind='withdrawal', note='Trip')
 

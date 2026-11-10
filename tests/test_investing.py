@@ -141,3 +141,76 @@ def test_investing_pages_and_old_links_redirect():
     r = client.get(f"/registered/{acc['_id']}")
     assert r.status_code == 301 and r.headers['Location'].endswith(f"/investing/{acc['_id']}")
     assert client.get('/investing/missing').headers['Location'].endswith('/investing')
+
+
+# ── RESP grant carry-forward ─────────────────────────────────────────────
+
+def test_resp_unused_grant_carries_forward_up_to_1000_a_year():
+    acc = {'type': 'resp', 'start_year': 2024, 'prior_contributions': 0, 'unused_grant': 0}
+    rows = compute_room(acc, [_tx(2025, 'contribution', 6000), _tx(2026, 'contribution', 2500)], 2026)
+    assert rows[0]['grant_earned'] == 0 and rows[0]['grant_carry_forward'] == 500  # nothing in 2024
+    assert rows[1]['grant_carried_in'] == 500 and rows[1]['grant_max'] == 1000
+    assert rows[1]['grant_eligible'] == 5000 and rows[1]['grant_earned'] == 1000  # $1,000 cap, not 20% of $6,000
+    assert rows[1]['grant_carry_forward'] == 0
+    assert rows[2]['grant_max'] == 500 and rows[2]['grant_earned'] == 500
+
+
+def test_resp_unused_grant_entered_at_setup_and_yearly_cap():
+    acc = {'type': 'resp', 'start_year': 2026, 'prior_contributions': 0, 'unused_grant': 2000}
+    row = compute_room(acc, [_tx(2026, 'contribution', 1000)], 2026)[0]
+    assert row['grant_max'] == 1000 and row['grant_max_eligible'] == 5000
+    assert row['grant_earned'] == 200 and row['grant_room_left'] == 4000
+    assert row['grant_carry_forward'] == 2300  # 2,000 + 500 - 200
+
+
+def test_resp_grant_stops_at_7200_lifetime():
+    acc = {'type': 'resp', 'start_year': 2019, 'prior_contributions': 0, 'unused_grant': 7000}
+    txs = [_tx(y, 'contribution', 5000) for y in range(2019, 2027)]
+    rows = compute_room(acc, txs, 2027)
+    assert rows[-2]['grant_max'] == 200  # $1,000 a year for 7 years, then the last $200
+    assert rows[-1]['grant_lifetime_earned'] == 7200
+    assert sum(r['grant_earned'] for r in rows) == 7200
+    assert rows[-1]['grant_max'] == 0 and rows[-1]['grant_carry_forward'] == 0
+
+
+def test_unused_grant_only_kept_for_resp_and_validated():
+    client = _client_with_user('resp.grant@example.com')
+    assert _create(client, type='tfsa', starting_room=1000, unused_grant=500)['unused_grant'] == 0
+    assert _create(client, type='resp', unused_grant=1500)['unused_grant'] == 1500
+    r = client.post('/api/registered', json={'name': 'X', 'type': 'resp', 'start_year': THIS_YEAR, 'unused_grant': 8000})
+    assert r.status_code == 400
+
+
+# ── Market value ─────────────────────────────────────────────────────────
+
+def test_market_value_is_optional_and_compared_to_net_invested():
+    client = _client_with_user('market.value@example.com')
+    acc = _create(client, type='tfsa', starting_room=10000)
+    assert acc['market_value'] is None and acc['gain'] is None
+    client.post(f"/api/registered/{acc['_id']}/transactions", json={'type': 'contribution', 'date': f'{THIS_YEAR}-01-02', 'amount': 5000})
+    client.post(f"/api/registered/{acc['_id']}/transactions", json={'type': 'withdrawal', 'date': f'{THIS_YEAR}-01-03', 'amount': 1000})
+
+    r = client.put(f"/api/registered/{acc['_id']}", json={'market_value': '4500.50'})
+    updated = r.get_json()['account']
+    assert updated['market_value'] == 4500.5
+    assert updated['net_invested'] == 4000 and updated['gain'] == 500.5
+    assert updated['market_value_date'] == datetime.now(timezone.utc).date().isoformat()
+
+    # Editing other fields keeps the value and its date; clearing it stops tracking.
+    appmod.sub(_uid(client), 'registered_accounts').document(acc['_id']).update({'market_value_date': '2026-01-01'})
+    kept = client.put(f"/api/registered/{acc['_id']}", json={'name': 'Renamed'}).get_json()['account']
+    assert kept['market_value'] == 4500.5 and kept['market_value_date'] == '2026-01-01'
+    cleared = client.put(f"/api/registered/{acc['_id']}", json={'market_value': None}).get_json()['account']
+    assert cleared['market_value'] is None and cleared['market_value_date'] is None
+
+
+def test_market_value_must_be_a_non_negative_number():
+    client = _client_with_user('market.bad@example.com')
+    acc = _create(client, type='non_registered')
+    assert client.put(f"/api/registered/{acc['_id']}", json={'market_value': -5}).status_code == 400
+    assert client.put(f"/api/registered/{acc['_id']}", json={'market_value': 'lots'}).status_code == 400
+
+
+def _uid(client):
+    with client.session_transaction() as s:
+        return s['user_id']

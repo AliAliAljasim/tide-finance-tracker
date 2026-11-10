@@ -34,12 +34,6 @@
         try { sessionStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
     }
 
-    function esc(str) {
-        const div = document.createElement('div');
-        div.textContent = str == null ? '' : String(str);
-        return div.innerHTML;
-    }
-
     function fmtMoney(n) {
         const v = Number(n || 0);
         return (v < 0 ? '−$' : '$') + Math.abs(v).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -47,7 +41,7 @@
 
     // Plain text from the model → escaped HTML with **bold**, `code` and "- " lists.
     function formatReply(text) {
-        const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>');
+        const inline = s => escapeHtml(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>');
         const out = [];
         let list = [];
         const flush = () => { if (list.length) { out.push(`<ul>${list.join('')}</ul>`); list = []; } };
@@ -65,7 +59,7 @@
         const rows = [['Type', s.type_label], s.institution ? ['Institution', s.institution] : null,
             s.amount_label ? [s.amount_label, fmtMoney(s.amount)] : null].filter(Boolean);
         let foot;
-        if (msgState === 'added') foot = `<p class="assist-action-done">Added. <a href="${esc(s.view_url)}">View it</a></p>`;
+        if (msgState === 'added') foot = `<p class="assist-action-done">Added. <a href="${escapeHtml(s.view_url)}">View it</a></p>`;
         else if (msgState === 'dismissed') foot = '<p class="assist-action-done muted">Not added.</p>';
         else foot = `
             <div class="assist-action-buttons">
@@ -77,9 +71,9 @@
         <div class="assist-action">
             <div class="assist-action-head">
                 <span class="row-icon" aria-hidden="true"><i class="icon-${p.endpoint === '/api/registered' ? 'trending-up' : 'landmark'}"></i></span>
-                <strong>${esc(s.title)}</strong>
+                <strong>${escapeHtml(s.title)}</strong>
             </div>
-            <dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+            <dl>${rows.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`).join('')}</dl>
             ${foot}
         </div>`;
     }
@@ -88,7 +82,7 @@
         empty.classList.toggle('hidden', state.messages.length > 0);
         newBtn.classList.toggle('hidden', state.messages.length === 0);
         thread.innerHTML = state.messages.map((m, i) => {
-            if (m.role === 'user') return `<div class="assist-msg user">${esc(m.content)}</div>`;
+            if (m.role === 'user') return `<div class="assist-msg user">${escapeHtml(m.content)}</div>`;
             return `<div class="assist-msg bot${m.error ? ' error' : ''}">${formatReply(m.content)}${m.proposal ? proposalHtml(m.proposal, i, m.proposalState) : ''}</div>`;
         }).join('') + (busy ? `<div class="assist-msg bot" aria-label="Assistant is typing"><span class="assist-typing"><span></span><span></span><span></span></span>${slow ? '<p class="assist-slow">Still thinking. The AI runs on this computer, so it can take up to a minute.</p>' : ''}</div>` : '');
         body.scrollTop = body.scrollHeight;
